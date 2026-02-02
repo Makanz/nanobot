@@ -32,6 +32,7 @@ class AgentDefaults(BaseModel):
     max_tokens: int = 8192
     temperature: float = 0.7
     max_tool_iterations: int = 20
+    allow_unsafe_commands: bool = False  # Allow unsafe shell commands
 
 
 class AgentsConfig(BaseModel):
@@ -45,6 +46,15 @@ class ProviderConfig(BaseModel):
     api_base: str | None = None
 
 
+class ClaudeCodeConfig(BaseModel):
+    """Claude Code CLI configuration."""
+    enabled: bool = False
+    cli_path: str = "claude"  # Path to claude CLI
+    working_dir: str | None = None
+    timeout: int = 300
+    model: str = "sonnet"  # sonnet, opus, haiku
+
+
 class ProvidersConfig(BaseModel):
     """Configuration for LLM providers."""
     anthropic: ProviderConfig = Field(default_factory=ProviderConfig)
@@ -53,6 +63,7 @@ class ProvidersConfig(BaseModel):
     zhipu: ProviderConfig = Field(default_factory=ProviderConfig)
     vllm: ProviderConfig = Field(default_factory=ProviderConfig)
     gemini: ProviderConfig = Field(default_factory=ProviderConfig)
+    claude_code: ClaudeCodeConfig = Field(default_factory=ClaudeCodeConfig)
 
 
 class GatewayConfig(BaseModel):
