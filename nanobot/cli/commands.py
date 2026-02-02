@@ -18,6 +18,64 @@ app = typer.Typer(
 console = Console()
 
 
+def get_provider(config):
+    """Get LLM provider based on configuration with auto-fallback.
+
+    Priority order:
+    1. Claude Code CLI (if enabled)
+    2. LiteLLM with API fallback
+
+    Args:
+        config: Config object
+
+    Returns:
+        LLMProvider instance
+    """
+    from nanobot.providers.litellm_provider import LiteLLMProvider
+
+    # Check for Claude Code first
+    if config.providers.claude_code.enabled:
+        from nanobot.providers.claude_code_provider import ClaudeCodeProvider
+        from nanobot.providers.fallback_provider import FallbackProvider
+
+        console.print("[cyan]Using Claude Code CLI as primary provider[/cyan]")
+
+        primary = ClaudeCodeProvider(
+            default_model=config.providers.claude_code.model,
+            claude_code_path=config.providers.claude_code.cli_path,
+            working_dir=config.providers.claude_code.working_dir,
+            timeout=config.providers.claude_code.timeout,
+        )
+
+        # Setup fallback to API if configured
+        api_key = config.get_api_key()
+        if api_key:
+            console.print("[dim]API fallback configured[/dim]")
+            fallback = LiteLLMProvider(
+                api_key=api_key,
+                api_base=config.get_api_base(),
+                default_model=config.agents.defaults.model,
+            )
+            return FallbackProvider(primary=primary, fallback=fallback)
+
+        return primary
+
+    # Fallback to LiteLLM only
+    api_key = config.get_api_key()
+    if not api_key:
+        console.print("[red]Error: No API key or Claude Code configured.[/red]")
+        console.print("Options:")
+        console.print("  1. Enable Claude Code: Set providers.claude_code.enabled=true")
+        console.print("  2. Add API key: Set providers.openrouter.api_key in config")
+        raise typer.Exit(1)
+
+    return LiteLLMProvider(
+        api_key=api_key,
+        api_base=config.get_api_base(),
+        default_model=config.agents.defaults.model,
+    )
+
+
 def version_callback(value: bool):
     if value:
         console.print(f"{__logo__} nanobot v{__version__}")
@@ -160,7 +218,6 @@ def gateway(
     """Start the nanobot gateway."""
     from nanobot.config.loader import load_config, get_data_dir
     from nanobot.bus.queue import MessageBus
-    from nanobot.providers.litellm_provider import LiteLLMProvider
     from nanobot.agent.loop import AgentLoop
     from nanobot.channels.manager import ChannelManager
     from nanobot.cron.service import CronService
@@ -174,24 +231,12 @@ def gateway(
     console.print(f"{__logo__} Starting nanobot gateway on port {port}...")
     
     config = load_config()
-    
+
     # Create components
     bus = MessageBus()
-    
-    # Create provider (supports OpenRouter, Anthropic, OpenAI)
-    api_key = config.get_api_key()
-    api_base = config.get_api_base()
-    
-    if not api_key:
-        console.print("[red]Error: No API key configured.[/red]")
-        console.print("Set one in ~/.nanobot/config.json under providers.openrouter.apiKey")
-        raise typer.Exit(1)
-    
-    provider = LiteLLMProvider(
-        api_key=api_key,
-        api_base=api_base,
-        default_model=config.agents.defaults.model
-    )
+
+    # Create provider with auto-detection and fallback
+    provider = get_provider(config)
     
     # Create agent
     agent = AgentLoop(
@@ -200,7 +245,8 @@ def gateway(
         workspace=config.workspace_path,
         model=config.agents.defaults.model,
         max_iterations=config.agents.defaults.max_tool_iterations,
-        brave_api_key=config.tools.web.search.api_key or None
+        brave_api_key=config.tools.web.search.api_key or None,
+        allow_unsafe_commands=config.agents.defaults.allow_unsafe_commands
     )
     
     # Create cron service
@@ -282,30 +328,19 @@ def agent(
     """Interact with the agent directly."""
     from nanobot.config.loader import load_config
     from nanobot.bus.queue import MessageBus
-    from nanobot.providers.litellm_provider import LiteLLMProvider
     from nanobot.agent.loop import AgentLoop
     
     config = load_config()
-    
-    api_key = config.get_api_key()
-    api_base = config.get_api_base()
-    
-    if not api_key:
-        console.print("[red]Error: No API key configured.[/red]")
-        raise typer.Exit(1)
-    
+
     bus = MessageBus()
-    provider = LiteLLMProvider(
-        api_key=api_key,
-        api_base=api_base,
-        default_model=config.agents.defaults.model
-    )
+    provider = get_provider(config)
     
     agent_loop = AgentLoop(
         bus=bus,
         provider=provider,
         workspace=config.workspace_path,
-        brave_api_key=config.tools.web.search.api_key or None
+        brave_api_key=config.tools.web.search.api_key or None,
+        allow_unsafe_commands=config.agents.defaults.allow_unsafe_commands
     )
     
     if message:
