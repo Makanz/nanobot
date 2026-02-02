@@ -13,7 +13,7 @@ from nanobot.providers.base import LLMProvider
 from nanobot.agent.context import ContextBuilder
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.tools.filesystem import ReadFileTool, WriteFileTool, EditFileTool, ListDirTool
-from nanobot.agent.tools.shell import ExecTool
+from nanobot.agent.tools.safe_shell import SafeExecTool
 from nanobot.agent.tools.web import WebSearchTool, WebFetchTool
 from nanobot.agent.tools.message import MessageTool
 from nanobot.agent.tools.spawn import SpawnTool
@@ -40,7 +40,8 @@ class AgentLoop:
         workspace: Path,
         model: str | None = None,
         max_iterations: int = 20,
-        brave_api_key: str | None = None
+        brave_api_key: str | None = None,
+        allow_unsafe_commands: bool = False
     ):
         self.bus = bus
         self.provider = provider
@@ -48,6 +49,7 @@ class AgentLoop:
         self.model = model or provider.get_default_model()
         self.max_iterations = max_iterations
         self.brave_api_key = brave_api_key
+        self.allow_unsafe_commands = allow_unsafe_commands
         
         self.context = ContextBuilder(workspace)
         self.sessions = SessionManager(workspace)
@@ -58,6 +60,7 @@ class AgentLoop:
             bus=bus,
             model=self.model,
             brave_api_key=brave_api_key,
+            allow_unsafe_commands=allow_unsafe_commands,
         )
         
         self._running = False
@@ -70,9 +73,12 @@ class AgentLoop:
         self.tools.register(WriteFileTool())
         self.tools.register(EditFileTool())
         self.tools.register(ListDirTool())
-        
-        # Shell tool
-        self.tools.register(ExecTool(working_dir=str(self.workspace)))
+
+        # Shell tool (safe by default)
+        self.tools.register(SafeExecTool(
+            working_dir=str(self.workspace),
+            allow_unsafe=self.allow_unsafe_commands
+        ))
         
         # Web tools
         self.tools.register(WebSearchTool(api_key=self.brave_api_key))
